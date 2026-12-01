@@ -50,6 +50,16 @@
   margin: -6px 0 2px;
 }
 
+.auth-notice {
+  padding: 10px 12px;
+  color: #216a4c;
+  background: #edf8f1;
+  border: 1px solid #ccebd6;
+  border-radius: 5px;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
 .auth-card label,
 .team-invite-form label,
 .team-company-form label {

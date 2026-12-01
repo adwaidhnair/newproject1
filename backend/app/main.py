@@ -1,6 +1,7 @@
 import json
 import hashlib
 import hmac
+import logging
 import os
 import re
 import secrets
@@ -9,8 +10,9 @@ import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urlencode
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -21,11 +23,18 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.connectors.csv_connector import CSVConnector
-from app.core.database import Base, engine, get_db
+from app.core.database import Base, SessionLocal, engine, get_db
+from app.core.email import (
+    EmailDeliveryError,
+    password_reset_email_is_configured,
+    send_password_reset_email,
+)
 from app.core.auth import (
     ACCESS_TOKEN_TTL_SECONDS,
     LOGIN_MAX_ATTEMPTS,
     LOGIN_WINDOW_SECONDS,
+    PASSWORD_RESET_MAX_ATTEMPTS,
+    PASSWORD_RESET_TOKEN_TTL_SECONDS,
     SESSION_COOKIE_NAME,
     get_current_user,
     hash_password,
@@ -42,6 +51,7 @@ from app.models.auth_models import (
     OrganizationInvitation,
     OrganizationMembership,
     OrganizationSetting,
+    PasswordResetToken,
     User,
 )
 from app.engines.intelligence_engine import build_intelligence
@@ -60,6 +70,8 @@ from app.models.erp_models import (
     Organization,
     PurchaseOrder,
 )
+
+logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(_app):
@@ -131,6 +143,8 @@ async def authenticate_api_requests(request, call_next):
             "/api/v1/auth/login",
             "/api/v1/auth/bootstrap-status",
             "/api/v1/auth/accept-invitation",
+            "/api/v1/auth/password-reset/request",
+            "/api/v1/auth/password-reset/confirm",
         }
         public_invite_read = request.method == "GET" and request.url.path.startswith(
             "/api/v1/auth/invitations/"
@@ -210,6 +224,15 @@ class LoginRequest(BaseModel):
 
 class ChangePasswordRequest(BaseModel):
     current_password: str = Field(min_length=1, max_length=256)
+    new_password: str = Field(min_length=12, max_length=256)
+
+
+class PasswordResetRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+
+
+class PasswordResetConfirmRequest(BaseModel):
+    token: str = Field(min_length=32, max_length=256)
     new_password: str = Field(min_length=12, max_length=256)
 
 
@@ -302,6 +325,11 @@ def _login_attempt_key(email: str, request: Request) -> str:
     return hashlib.sha256(f"{client_ip}\0{email}".encode()).hexdigest()
 
 
+def _password_reset_attempt_key(request: Request) -> str:
+    client_ip = request.client.host if request.client else "unknown"
+    return hashlib.sha256(f"password-reset\0{client_ip}".encode()).hexdigest()
+
+
 def _record_login_attempt(db: Session, key: str) -> int:
     now = int(time.time())
     insert_fn = sqlite_insert if db.bind.dialect.name == "sqlite" else postgres_insert
@@ -321,6 +349,27 @@ def _record_login_attempt(db: Session, key: str) -> int:
     db.execute(statement)
     db.flush()
     return db.get(AuthLoginAttempt, key).attempts
+
+
+def _deliver_password_reset_email(recipient: str, reset_url: str, token_hash: str) -> None:
+    try:
+        send_password_reset_email(
+            recipient,
+            reset_url,
+            PASSWORD_RESET_TOKEN_TTL_SECONDS,
+        )
+    except EmailDeliveryError:
+        try:
+            with SessionLocal() as db:
+                db.execute(
+                    delete(PasswordResetToken).where(
+                        PasswordResetToken.token_hash == token_hash
+                    )
+                )
+                db.commit()
+        except SQLAlchemyError:
+            logger.exception("Failed to clean up an undelivered password reset token")
+        logger.warning("Password reset email delivery failed")
 
 
 def _bootstrap_available(db: Session) -> bool:
@@ -517,6 +566,113 @@ def login(request: LoginRequest, http_request: Request, response: Response, db: 
             "full_name": user.full_name,
         }
     }
+
+
+@app.post("/api/v1/auth/password-reset/request")
+def request_password_reset(
+    request: PasswordResetRequest,
+    background_tasks: BackgroundTasks,
+    http_request: Request,
+    db: Session = Depends(get_db),
+):
+    email = _normalize_email(request.email)
+    attempt_key = _password_reset_attempt_key(http_request)
+    try:
+        attempts = _record_login_attempt(db, attempt_key)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    if attempts > PASSWORD_RESET_MAX_ATTEMPTS:
+        raise HTTPException(status_code=429, detail="Too many requests; try again later")
+
+    generic_response = {
+        "message": "If an active account uses that email, password reset instructions will be sent."
+    }
+    user = (
+        db.query(User)
+        .filter(func.lower(User.email) == email, User.is_active.is_(True))
+        .one_or_none()
+    )
+    if user is None or not password_reset_email_is_configured():
+        if user is not None:
+            logger.warning("Password reset email service is not configured")
+        return generic_response
+
+    now = int(time.time())
+    raw_token = secrets.token_urlsafe(32)
+    token_record = PasswordResetToken(
+        token_hash=hashlib.sha256(raw_token.encode("utf-8")).hexdigest(),
+        user_id=user.id,
+        expires_at=now + PASSWORD_RESET_TOKEN_TTL_SECONDS,
+    )
+    db.query(PasswordResetToken).filter(PasswordResetToken.expires_at <= now).delete(
+        synchronize_session=False
+    )
+    db.add(token_record)
+    db.commit()
+
+    frontend_url = os.getenv("FRONTEND_URL", "").strip().rstrip("/")
+    reset_url = f"{frontend_url}/#{urlencode({'reset_token': raw_token})}"
+    background_tasks.add_task(
+        _deliver_password_reset_email,
+        user.email,
+        reset_url,
+        token_record.token_hash,
+    )
+    return generic_response
+
+
+@app.post("/api/v1/auth/password-reset/confirm")
+def confirm_password_reset(
+    request: PasswordResetConfirmRequest,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    now = int(time.time())
+    token_hash = hashlib.sha256(request.token.encode("utf-8")).hexdigest()
+    token_record = (
+        db.query(PasswordResetToken)
+        .filter(
+            PasswordResetToken.token_hash == token_hash,
+            PasswordResetToken.used_at.is_(None),
+            PasswordResetToken.expires_at > now,
+        )
+        .one_or_none()
+    )
+    if token_record is None:
+        raise HTTPException(status_code=400, detail="This password reset link is invalid or expired")
+
+    user = (
+        db.query(User)
+        .filter(User.id == token_record.user_id, User.is_active.is_(True))
+        .one_or_none()
+    )
+    if user is None:
+        raise HTTPException(status_code=400, detail="This password reset link is invalid or expired")
+
+    claimed = (
+        db.query(PasswordResetToken)
+        .filter(
+            PasswordResetToken.token_hash == token_hash,
+            PasswordResetToken.used_at.is_(None),
+            PasswordResetToken.expires_at > now,
+        )
+        .update({"used_at": now}, synchronize_session=False)
+    )
+    if claimed != 1:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="This password reset link is invalid or expired")
+
+    user.password_hash = hash_password(request.new_password)
+    user.auth_version += 1
+    db.execute(delete(PasswordResetToken).where(PasswordResetToken.user_id == user.id))
+    db.commit()
+    secure = os.getenv("ENVIRONMENT", "development").lower() in {"production", "prod"}
+    response.delete_cookie(
+        key=SESSION_COOKIE_NAME, path="/", httponly=True, secure=secure, samesite="lax"
+    )
+    return {"password_reset": True}
 
 
 @app.get("/api/v1/auth/me")

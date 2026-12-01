@@ -59,12 +59,16 @@ function App() {
   const [authInitialized, setAuthInitialized] = useState(false);
   const [authMode, setAuthMode] = useState("login");
   const [authError, setAuthError] = useState("");
+  const [authNotice, setAuthNotice] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const [registrationEnabled, setRegistrationEnabled] = useState(false);
   const [email, setEmail] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
+  const [resetPassword, setResetPassword] = useState("");
+  const [resetPasswordConfirm, setResetPasswordConfirm] = useState("");
+  const [resetFlowDismissed, setResetFlowDismissed] = useState(false);
   const [setupToken, setSetupToken] = useState("");
   const [organizationName, setOrganizationName] = useState("");
   const [industryType, setIndustryType] = useState("");
@@ -106,11 +110,72 @@ function App() {
       ? { items: "Parts", locations: "Plants", vendor: "Supplier", order: "Purchase order" }
       : { items: "Items", locations: "Locations", vendor: "Supplier", order: "Purchase order" };
   const locationQuery = locationId ? `?location_id=${encodeURIComponent(locationId)}` : "";
+  const resetToken = useMemo(() => (
+    new URLSearchParams(window.location.hash.slice(1)).get("reset_token")
+      || new URLSearchParams(window.location.search).get("reset_token")
+  ), []);
+  const resetMode = Boolean(resetToken && !resetFlowDismissed);
+  const forgotMode = authMode === "forgot" && !inviteToken && !resetMode;
+
+  const clearPasswordResetUrl = () => {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("reset_token");
+    url.hash = "";
+    window.history.replaceState({}, document.title, `${url.pathname}${url.search}`);
+  };
+
+  const handlePasswordReset = async (event) => {
+    event.preventDefault();
+    setAuthBusy(true);
+    setAuthError("");
+    setAuthNotice("");
+    try {
+      if (resetMode) {
+        if (resetPassword !== resetPasswordConfirm) {
+          setAuthError("The new passwords do not match.");
+          return;
+        }
+        await api("/auth/password-reset/confirm", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token: resetToken, new_password: resetPassword }),
+        });
+        clearPasswordResetUrl();
+        setResetFlowDismissed(true);
+        setAuthMode("login");
+        setPassword("");
+        setAuthenticated(false);
+        setCurrentUser(null);
+        setOrganizations([]);
+        setOrgId("");
+        setAuthNotice("Your password has been reset. Sign in with your new password.");
+      } else {
+        const result = await api("/auth/password-reset/request", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email }),
+        });
+        setAuthNotice(result.message);
+      }
+    } catch (err) {
+      setAuthError(err.message);
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const leavePasswordReset = () => {
+    clearPasswordResetUrl();
+    setResetFlowDismissed(true);
+    setAuthError("");
+    setAuthNotice("");
+  };
 
   const authenticate = async (event) => {
     event.preventDefault();
     setAuthBusy(true);
     setAuthError("");
+    setAuthNotice("");
     try {
       const endpoint = inviteToken
         ? "/auth/accept-invitation"
@@ -321,24 +386,39 @@ function App() {
 
   if (!authInitialized) return <main className="auth-shell"><div className="auth-loading"><LoaderCircle className="spin" size={24} /> Connecting securely…</div></main>;
 
-  if (!authenticated) return (
+  if (!authenticated || resetMode) return (
     <main className="auth-shell">
-      <form className="auth-card" onSubmit={authenticate}>
+      <form className="auth-card" onSubmit={resetMode || forgotMode ? handlePasswordReset : authenticate}>
         <div className="brand-mark"><Activity size={19} /></div>
         <p className="eyebrow">FLOUXI OPERATIONS INTELLIGENCE</p>
-        <h1>{inviteToken ? "Join your organization" : authMode === "register" ? "First-time owner setup" : "Sign in"}</h1>
-        <p className="muted">{inviteToken
+        <h1>{resetMode
+          ? "Choose a new password"
+          : forgotMode
+            ? "Reset your password"
+            : inviteToken ? "Join your organization" : authMode === "register" ? "First-time owner setup" : "Sign in"}</h1>
+        <p className="muted">{resetMode
+          ? "Choose a new password of at least 12 characters for your account."
+          : forgotMode
+            ? "Enter the email address on your account. If it matches, we’ll send a secure reset link."
+            : inviteToken
           ? invitation ? `Accept your invitation to ${invitation.organization_name}.` : "Checking your invitation…"
           : authMode === "register"
             ? "One-time owner provisioning. A valid setup token is required; public self-registration is disabled."
-            : "Sign in with your username and password to access your authorized organizations."}</p>
-        {(authMode === "register" || inviteToken) && <label>Full name<input autoComplete="name" value={fullName} onChange={(event) => setFullName(event.target.value)} required /></label>}
-        {authMode !== "login" || inviteToken
-          ? <label>Email<input type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} readOnly={Boolean(inviteToken)} required /></label>
-          : null}
-        <label>Username<input autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} minLength={3} maxLength={64} required /></label>
-        <label>Password<input type="password" autoComplete={authMode === "register" || inviteToken ? "new-password" : "current-password"} minLength={authMode === "register" || inviteToken ? 12 : undefined} value={password} onChange={(event) => setPassword(event.target.value)} required /></label>
-        {authMode === "register" && !inviteToken && <>
+            : "Sign in with your username or email and password to access your authorized organizations."}</p>
+        {resetMode ? <>
+          <label>New password<input type="password" autoComplete="new-password" minLength={12} value={resetPassword} onChange={(event) => setResetPassword(event.target.value)} required /></label>
+          <label>Confirm new password<input type="password" autoComplete="new-password" minLength={12} value={resetPasswordConfirm} onChange={(event) => setResetPasswordConfirm(event.target.value)} required /></label>
+        </> : forgotMode ? (
+          <label>Email<input type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} required /></label>
+        ) : <>
+          {(authMode === "register" || inviteToken) && <label>Full name<input autoComplete="name" value={fullName} onChange={(event) => setFullName(event.target.value)} required /></label>}
+          {authMode !== "login" || inviteToken
+            ? <label>Email<input type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} readOnly={Boolean(inviteToken)} required /></label>
+            : null}
+          <label>{authMode === "login" && !inviteToken ? "Username or email" : "Username"}<input autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} minLength={3} maxLength={64} required /></label>
+          <label>Password<input type="password" autoComplete={authMode === "register" || inviteToken ? "new-password" : "current-password"} minLength={authMode === "register" || inviteToken ? 12 : undefined} value={password} onChange={(event) => setPassword(event.target.value)} required /></label>
+        </>}
+        {authMode === "register" && !inviteToken && !resetMode && <>
           <label>First-owner setup token<input type="password" autoComplete="off" value={setupToken} onChange={(event) => setSetupToken(event.target.value)} required /></label>
           <label>Organization
             <select value={orgId} onChange={(event) => setOrgId(event.target.value)} required>
@@ -353,8 +433,12 @@ function App() {
           </>}
         </>}
         {authError && <div className="error-banner">{authError}</div>}
-        <button className="primary-button" type="submit" disabled={authBusy || (inviteToken && !invitation) || (authMode === "register" && !orgId)}>{authBusy ? "Please wait…" : inviteToken ? "Accept invitation" : authMode === "register" ? "Create owner account" : "Sign in"}</button>
-        {!inviteToken && registrationEnabled && <button className="text-button" type="button" onClick={() => { setAuthError(""); setAuthMode(authMode === "login" ? "register" : "login"); }}>{authMode === "login" ? "First-time setup" : "Back to sign in"}</button>}
+        {authNotice && <div className="auth-notice" role="status">{authNotice}</div>}
+        <button className="primary-button" type="submit" disabled={authBusy || (inviteToken && !invitation) || (!resetMode && !forgotMode && authMode === "register" && !orgId)}>{authBusy ? "Please wait…" : resetMode ? "Reset password" : forgotMode ? "Send reset link" : inviteToken ? "Accept invitation" : authMode === "register" ? "Create owner account" : "Sign in"}</button>
+        {resetMode && <button className="text-button" type="button" onClick={leavePasswordReset}>Back to sign in</button>}
+        {forgotMode && <button className="text-button" type="button" onClick={() => { setAuthError(""); setAuthNotice(""); setAuthMode("login"); }}>Back to sign in</button>}
+        {!resetMode && !forgotMode && !inviteToken && authMode === "login" && <button className="text-button" type="button" onClick={() => { setAuthError(""); setAuthNotice(""); setAuthMode("forgot"); }}>Forgot password?</button>}
+        {!resetMode && !forgotMode && !inviteToken && registrationEnabled && <button className="text-button" type="button" onClick={() => { setAuthError(""); setAuthNotice(""); setAuthMode(authMode === "login" ? "register" : "login"); }}>{authMode === "login" ? "First-time setup" : "Back to sign in"}</button>}
       </form>
     </main>
   );

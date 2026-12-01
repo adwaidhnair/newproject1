@@ -21,6 +21,8 @@ ROLE_LEVEL = {"viewer": 10, "analyst": 20, "admin": 30, "owner": 40}
 SESSION_COOKIE_NAME = "erp_intel_session"
 LOGIN_WINDOW_SECONDS = int(os.getenv("LOGIN_RATE_WINDOW_SECONDS", "900"))
 LOGIN_MAX_ATTEMPTS = int(os.getenv("LOGIN_RATE_MAX_ATTEMPTS", "10"))
+PASSWORD_RESET_TOKEN_TTL_SECONDS = int(os.getenv("PASSWORD_RESET_TOKEN_TTL_SECONDS", "1800"))
+PASSWORD_RESET_MAX_ATTEMPTS = int(os.getenv("PASSWORD_RESET_RATE_MAX_ATTEMPTS", "5"))
 password_hasher = PasswordHasher()
 
 
@@ -74,6 +76,10 @@ def validate_token_secret() -> None:
         raise RuntimeError("PASSWORD_HASH_ITERATIONS must be between 100000 and 2000000")
     if LOGIN_WINDOW_SECONDS < 60 or LOGIN_MAX_ATTEMPTS < 1:
         raise RuntimeError("Login rate-limit settings are invalid")
+    if not 60 <= PASSWORD_RESET_TOKEN_TTL_SECONDS <= 86_400:
+        raise RuntimeError("PASSWORD_RESET_TOKEN_TTL_SECONDS must be between 60 and 86400")
+    if PASSWORD_RESET_MAX_ATTEMPTS < 1:
+        raise RuntimeError("PASSWORD_RESET_RATE_MAX_ATTEMPTS must be at least 1")
 
 
 def issue_access_token(user_id: str, auth_version: int = 0) -> str:

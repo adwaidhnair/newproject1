@@ -35,6 +35,10 @@ files, database exports, setup tokens, or passwords.
    - `AUTH_TOKEN_SECRET`: a unique random value of at least 32 characters.
    - `BOOTSTRAP_SETUP_TOKEN`: another unique random value of at least 32
      characters. You will use this once to create the first owner.
+   - `FRONTEND_URL`: the exact frontend origin, including `https://`.
+   - `RESEND_API_KEY`: a private API key from Resend.
+   - `PASSWORD_RESET_FROM_EMAIL`: a sender address on a domain verified in
+     Resend, for example `Flouxi <no-reply@your-verified-domain.com>`.
    - `CORS_ORIGINS`: the exact final frontend origin, without a trailing slash,
      for example `https://flouxi.work.gd`.
 3. Wait for the service to deploy and check its Render URL at `/healthz`.
@@ -58,6 +62,10 @@ Using the frontend and API on subdomains of the same custom domain keeps the
 HTTP-only session cookie in the same site while still requiring the API's
 explicit CORS allowlist. If you choose different domains, browser cookie
 restrictions may prevent sign-in from working.
+
+Password reset links are emailed only after the API has valid email settings
+and a frontend URL. The links are single-use and expire after 30 minutes. Keep
+`RESEND_API_KEY` private in Render; never put it in Vercel or a `VITE_` variable.
 
 ## 5. Point DNS to the cloud services
 

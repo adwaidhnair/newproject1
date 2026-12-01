@@ -58,6 +58,16 @@ class AuthLoginAttempt(Base):
     attempts = Column(Integer, nullable=False)
 
 
+class PasswordResetToken(Base):
+    __tablename__ = "password_reset_tokens"
+
+    token_hash = Column(String(64), primary_key=True)
+    user_id = Column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    expires_at = Column(Integer, nullable=False, index=True)
+    used_at = Column(Integer, nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
 class OrganizationAuditLog(Base):
     __tablename__ = "organization_audit_logs"
 
