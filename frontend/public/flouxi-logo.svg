@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 180" role="img" aria-labelledby="title">
+  <title id="title">Flouxi</title>
+  <rect width="600" height="180" rx="22" fill="#f20b0b"/>
+  <g fill="none" stroke="#111" stroke-linecap="round" stroke-linejoin="round" stroke-width="19">
+    <path d="M43 28v124M44 29h87M44 89h68"/>
+    <path d="M167 28v107q0 17 20 17"/>
+    <path d="M257 70c-28 0-45 17-45 43s18 42 46 42 46-17 46-43-18-42-47-42Z"/>
+    <path d="M351 72v43c0 24 15 40 39 40h10c24 0 39-16 39-40V72"/>
+    <path d="m470 73 72 80m0-80-74 80"/>
+    <path d="M570 74v78"/>
+  </g>
+  <circle cx="570" cy="45" r="9.5" fill="#111"/>
+</svg>

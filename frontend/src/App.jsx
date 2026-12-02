@@ -389,7 +389,7 @@ function App() {
   if (!authenticated || resetMode) return (
     <main className="auth-shell">
       <form className="auth-card" onSubmit={resetMode || forgotMode ? handlePasswordReset : authenticate}>
-        <div className="brand-mark"><Activity size={19} /></div>
+        <img className="auth-logo" src="/flouxi-logo.svg" alt="Flouxi" />
         <p className="eyebrow">FLOUXI OPERATIONS INTELLIGENCE</p>
         <h1>{resetMode
           ? "Choose a new password"
@@ -447,8 +447,7 @@ function App() {
     <div className="app-shell">
       <aside className={`sidebar ${mobileNav ? "sidebar-open" : ""}`}>
         <div className="brand">
-          <div className="brand-mark"><Activity size={19} strokeWidth={2.4} /></div>
-          <div><strong>flouxi</strong><span>OPERATIONS INTELLIGENCE</span></div>
+          <img className="brand-logo" src="/flouxi-logo.svg" alt="Flouxi" />
           <button className="icon-button sidebar-close" onClick={() => setMobileNav(false)} aria-label="Close menu"><X size={18} /></button>
         </div>
         <div className="workspace-label">WORKSPACE</div>
@@ -864,6 +863,20 @@ function ControlTower({ data, labels }) {
   const open = (data.exceptions || []).filter((exc) => exc.status === "OPEN").sort((a, b) => impactRank(b.severity) - impactRank(a.severity));
   const vendors = Object.entries(kpis.vendor_reliability_scorecards || {});
   return <>
+    <section className="dashboard-hero" aria-label="Operations overview">
+      <div className="dashboard-hero-copy">
+        <span className="dashboard-hero-kicker"><Sparkles size={14} /> OPERATIONS AT A GLANCE</span>
+        <h2>See the signal. Move with confidence.</h2>
+        <p>One clear view of financial exposure, supply performance, and the work needing attention.</p>
+      </div>
+      <div className="dashboard-hero-stat" aria-label={`${open.length} open priority exceptions`}>
+        <span className="dashboard-hero-status"><i /> WORKSPACE OVERVIEW</span>
+        <span className="dashboard-hero-label">OPEN PRIORITY EXCEPTIONS</span>
+        <strong>{open.length}</strong>
+        <small>Items that need attention</small>
+      </div>
+      <div className="dashboard-hero-orb" aria-hidden="true" />
+    </section>
     <div className="kpi-grid">
       <KpiCard label="FINANCIAL EXPOSURE" value={money(kpis.total_financial_exposure)} change="Open exception impact" icon={ShieldAlert} tone="red" />
       <KpiCard label={`${labels.order.toUpperCase()} SPEND`} value={money(kpis.po_spend)} change={`${(data.pos || []).length} active records`} icon={Layers3} tone="blue" />
